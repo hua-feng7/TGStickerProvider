@@ -1339,12 +1339,10 @@ public class TLRPC {
                     return;
                 }
                 int count = stream.readInt32(exception);
+                // Each element MUST be consumed, otherwise the stream gets desynchronized
+                // (e.g. premium animated stickers carry a videoSize) and the whole sticker set fails.
                 for (int a = 0; a < count; a++) {
-//                    VideoSize object = VideoSize.TLdeserialize(0, id, stream, stream.readInt32(exception), exception);
-//                    if (object == null) {
-//                        return;
-//                    }
-//                    video_thumbs.add(object);
+                    skipVideoSize(stream, stream.readInt32(exception), exception);
                 }
             }
             dc_id = stream.readInt32(exception);
@@ -1572,6 +1570,74 @@ public class TLRPC {
 
         public void serializeToStream(AbstractSerializedData stream) {
             stream.writeInt32(constructor);
+        }
+    }
+
+    /**
+     * Consume (and discard) one VideoSize object of the given constructor.
+     * Covers videoSize / videoSizeEmojiMarkup / videoSizeStickerMarkup and the
+     * InputStickerSet variants that can be embedded in the latter.
+     */
+    static void skipVideoSize(AbstractSerializedData stream, int constructor, boolean exception) {
+        switch (constructor) {
+            case 0xde33b094: { // videoSize
+                int f = stream.readInt32(exception);
+                stream.readString(exception); // type
+                stream.readInt32(exception);  // w
+                stream.readInt32(exception);  // h
+                stream.readInt32(exception);  // size
+                if ((f & 1) != 0) stream.readDouble(exception); // video_start_ts
+                break;
+            }
+            case 0xf85c413c: // videoSizeEmojiMarkup
+                stream.readInt64(exception);
+                skipIntVector(stream, exception);
+                break;
+            case 0x0da082fe: // videoSizeStickerMarkup
+                skipInputStickerSet(stream, stream.readInt32(exception), exception);
+                stream.readInt64(exception);
+                skipIntVector(stream, exception);
+                break;
+            default:
+                if (exception) {
+                    throw new RuntimeException(String.format("can't parse magic %x in VideoSize", constructor));
+                }
+        }
+    }
+
+    static void skipIntVector(AbstractSerializedData stream, boolean exception) {
+        int magic = stream.readInt32(exception);
+        if (magic != 0x1cb5c415) {
+            if (exception) throw new RuntimeException(String.format("wrong Vector magic, got %x", magic));
+            return;
+        }
+        int n = stream.readInt32(exception);
+        for (int i = 0; i < n; i++) stream.readInt32(exception);
+    }
+
+    static void skipInputStickerSet(AbstractSerializedData stream, int constructor, boolean exception) {
+        switch (constructor) {
+            case 0x9de7a269: // inputStickerSetID
+                stream.readInt64(exception);
+                stream.readInt64(exception);
+                break;
+            case 0x861cc8a0: // inputStickerSetShortName
+            case 0xe67f520e: // inputStickerSetDice
+                stream.readString(exception);
+                break;
+            case 0xffb62b95: // inputStickerSetEmpty
+            case 0x028703c8: // inputStickerSetAnimatedEmoji
+            case 0x0cde3739: // inputStickerSetAnimatedEmojiAnimations
+            case 0xc88b3b02: // inputStickerSetPremiumGifts
+            case 0x04c4d4ce: // inputStickerSetEmojiGenericAnimations
+            case 0x29d0f5ee: // inputStickerSetEmojiDefaultStatuses
+            case 0x44c1f8e9: // inputStickerSetEmojiDefaultTopicIcons
+            case 0x49748553: // inputStickerSetEmojiChannelDefaultStatuses
+                break;
+            default:
+                if (exception) {
+                    throw new RuntimeException(String.format("can't parse magic %x in InputStickerSet", constructor));
+                }
         }
     }
 
